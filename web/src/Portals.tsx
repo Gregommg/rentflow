@@ -1,0 +1,58 @@
+import { useState } from 'react'
+import { api } from './api'
+import { Area, Badge, Check, Err, Field, Loading, Modal, Ok, Select, Stat, Status, Table, Tabs, kes, day, when, useAct, useLoad, pretty } from './ui'
+import type { Me } from './types'
+import { DocsPanel } from './Docs'
+import { Receipt, StkModal } from './Staff2'
+
+/** What a tenant sees: their own rent, receipts, repair requests and messages. */
+export function TenantHome({ me }: { me: Me }) {
+  const p = useLoad<any>(() => api('/portal/tenant')); const [tab, setTab] = useState<'o' | 'i' | 'p' | 's'>('o'); const [pay, setPay] = useState(false); const [rc, setRc] = useState<string | null>(null); const a = useAct(); const x = p.data
+  const inv = useLoad<any[]>(() => api('/portal/invoices')); const pays = useLoad<any[]>(() => api('/portal/payments')); const st = useLoad<any>(() => api('/portal/statement'))
+  return <><Loading d={x} e={p.err} />{x && <>
+    {!x.tenant.notice_accepted_at && x.privacy_notice && <div className="card"><h2>How we use your information</h2><p style={{ whiteSpace: 'pre-wrap' }}>{x.privacy_notice}</p><button className="btn" onClick={() => a.run(async () => { await api('/portal/accept-notice', { body: {} }); p.reload() })}>I have read this</button></div>}
+    <div className="hero"><p style={{ margin: 0 }}>{x.lease ? `${x.lease.property}, unit ${x.lease.unit}` : 'No active lease'}</p><div className="big">{x.balance.net > 0 ? kes(x.balance.net) : x.balance.credit > 0 ? kes(x.balance.credit) + ' in credit' : 'All paid up'}</div><p style={{ margin: '0 0 .5rem' }}>{x.balance.net > 0 ? (x.balance.overdue > 0 ? `${kes(x.balance.overdue)} of this is overdue` : 'to pay') : 'Thank you'}</p>
+      {x.balance.net > 0 && x.pay.stk && <button className="btn" onClick={() => setPay(true)}>Pay with M-Pesa</button>}</div>
+    {x.balance.net > 0 && x.pay.shortcode && <div className="card"><h2>Pay by M-Pesa paybill</h2><p>Paybill number <b>{x.pay.shortcode}</b> · Account number <b>{x.pay.account_ref}</b></p><p className="hint">Use the account number exactly, so your payment is matched to your unit straight away.</p></div>}
+    <Tabs value={tab} set={setTab} tabs={[{ k: 'o', l: 'What I owe' }, { k: 'i', l: 'Invoices' }, { k: 'p', l: 'Payments' }, { k: 's', l: 'Statement' }]} />
+    {tab === 'o' && <><Table rows={x.open_invoices} empty="Nothing to pay." cols={[{ h: 'Invoice', r: (r: any) => '#' + r.number }, { h: 'For', r: (r: any) => r.period ? String(r.period).slice(0, 7) : pretty(r.kind) }, { h: 'Due', r: (r: any) => day(r.due_date) }, { h: 'Balance', cls: 'num', r: (r: any) => kes(r.balance) }, { h: '', r: (r: any) => r.overdue ? <Badge t="overdue" k="bad" /> : '' }]} />
+      {x.lease && <div className="card"><h2>My lease</h2><dl className="kv"><dt>Rent</dt><dd>{kes(x.lease.rent)} due on day {x.lease.due_day} of each month</dd><dt>Started</dt><dd>{day(x.lease.start_date)}</dd><dt>Ends</dt><dd>{day(x.lease.end_date) || 'open-ended'}</dd><dt>Deposit held</dt><dd>{kes(x.lease.deposit_held)}</dd><dt>Notice period</dt><dd>{x.lease.notice_days} days</dd></dl></div>}
+      <div className="card"><h2>Your landlord</h2><p>{x.pay.business}{x.pay.phone ? ' · ' + x.pay.phone : ''}{x.pay.email ? ' · ' + x.pay.email : ''}</p></div></>}
+    {tab === 'i' && <Table rows={inv.data ?? []} empty="No invoices." cols={[{ h: '#', r: r => r.number }, { h: 'For', r: r => r.period ? String(r.period).slice(0, 7) : pretty(r.kind) }, { h: 'Details', r: r => (r.lines ?? []).map((l: any) => `${l.description} ${kes(l.amount)}`).join(', ') }, { h: 'Due', r: r => day(r.due_date) }, { h: 'Total', cls: 'num', r: r => kes(r.total) }, { h: 'Balance', cls: 'num', r: r => kes(r.balance) }, { h: '', r: r => <Status s={r.status} /> }]} />}
+    {tab === 'p' && <Table rows={pays.data ?? []} onRow={r => r.receipt ? setRc(r.id) : undefined} empty="No payments yet." cols={[{ h: 'Date', r: r => day(r.received_on) }, { h: 'Method', r: r => r.method + (r.reference ? ' ' + r.reference : '') }, { h: 'Amount', cls: 'num', r: r => kes(r.amount) }, { h: 'Receipt', r: r => r.receipt ? '#' + String(r.receipt).padStart(6, '0') + ' (open)' : '' }]} />}
+    {tab === 's' && st.data && <Table rows={[...st.data.rows].reverse()} empty="No activity yet." cols={[{ h: 'Date', r: (r: any) => r.date }, { h: 'Details', r: (r: any) => r.description }, { h: 'Charged', cls: 'num', r: (r: any) => r.debit ? kes(r.debit) : '' }, { h: 'Paid', cls: 'num', r: (r: any) => r.credit ? kes(r.credit) : '' }, { h: 'Balance', cls: 'num', r: (r: any) => kes(r.balance) }]} />}
+    <Err e={a.err} />{pay && <StkModal self amount={x.balance.net} onClose={() => { setPay(false); p.reload(); pays.reload(); inv.reload() }} />}{rc && <Receipt id={rc} me={me} onClose={() => setRc(null)} />}</>}</>
+}
+export function TenantRequests({ me }: { me: Me }) {
+  const l = useLoad<any[]>(() => api('/maintenance')); const [add, setAdd] = useState(false); const [sel, setSel] = useState<string | null>(null)
+  return <><h1>Repair requests</h1><button className="btn" onClick={() => setAdd(true)}>Report a problem</button><Loading d={l.data} e={l.err} /><Table rows={l.data ?? []} onRow={r => setSel(r.id)} empty="No requests yet." cols={[{ h: '#', r: r => r.number }, { h: 'Problem', r: r => <b>{r.title}</b> }, { h: 'Raised', r: r => day(r.created_at) }, { h: 'Status', r: r => <Status s={r.status} /> }]} />
+    {add && <ReportProblem onClose={() => setAdd(false)} onDone={id => { setAdd(false); l.reload(); setSel(id) }} />}{sel && <TenantRequest me={me} id={sel} onClose={() => { setSel(null); l.reload() }} />}</>
+}
+function ReportProblem({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
+  const [f, setF] = useState({ title: '', description: '', category: 'General', priority: 'medium' }); const a = useAct()
+  return <Modal title="Report a problem" onClose={onClose}><form onSubmit={async e => { e.preventDefault(); let id = ''; if (await a.run(async () => { id = (await api('/maintenance', { body: f })).id })) onDone(id) }}><Field label="What is wrong?" value={f.title} set={v => setF({ ...f, title: v })} placeholder="Kitchen tap is leaking" /><Area label="Tell us more" value={f.description} set={v => setF({ ...f, description: v })} required />
+    <div className="row"><Select label="Kind of problem" value={f.category} set={v => setF({ ...f, category: v })} options={['General', 'Plumbing', 'Electrical', 'Roof', 'Security', 'Appliances', 'Pests', 'Other'].map(x => ({ v: x, l: x }))} /><Select label="How urgent?" value={f.priority} set={v => setF({ ...f, priority: v })} options={[{ v: 'low', l: 'Can wait' }, { v: 'medium', l: 'Normal' }, { v: 'high', l: 'Urgent' }, { v: 'urgent', l: 'Emergency (danger or no water/power)' }]} /></div><p className="hint">You can add photos after saving.</p><Err e={a.err} /><button className="btn" disabled={a.busy}>Send request</button></form></Modal>
+}
+function TenantRequest({ me, id, onClose }: { me: Me; id: string; onClose: () => void }) {
+  const r = useLoad<any>(() => api(`/maintenance/${id}`), [id]); const [msg, setMsg] = useState(''); const a = useAct(); const x = r.data
+  return <Modal title={x ? `Request #${x.number}: ${x.title}` : 'Request'} onClose={onClose} wide><Loading d={x} e={r.err} />{x && <>
+    <p><Status s={x.status} /> {x.assignee && <>Handled by {x.assignee}</>}</p><p className="msg">{x.description}</p>{x.reject_reason && <p className="msg note">Not going ahead: {x.reject_reason}</p>}
+    {x.status === 'completed' && <div className="card"><h3>Is the problem fixed?</h3><div className="acts"><button className="btn" onClick={() => a.run(async () => { await api(`/maintenance/${id}/confirm`, { body: { fixed: true } }); r.reload() })}>Yes, it is fixed</button><button className="btn alt" onClick={() => { const note = prompt('What is still wrong?') ?? ''; a.run(async () => { await api(`/maintenance/${id}/confirm`, { body: { fixed: false, note } }); r.reload() }) }}>No, still a problem</button></div></div>}
+    {x.status === 'submitted' && <button className="btn alt" onClick={() => a.run(async () => { await api(`/maintenance/${id}/cancel`, { body: {} }); r.reload() })}>Cancel this request</button>}
+    <h3>Progress</h3><ul className="tl">{x.events.map((e: any) => <li key={e.id}><small className="mute">{when(e.created_at)}</small> · {e.type === 'comment' ? <><b>{e.detail.role === 'tenant' ? 'You' : e.actor ?? 'Staff'}:</b> {e.detail.body}</> : e.type === 'status' ? `Status: ${pretty(e.detail.to)}${e.detail.reason ? ' (' + e.detail.reason + ')' : ''}` : e.type === 'created' ? 'Request sent' : e.type === 'assigned' ? 'Someone has taken your request' : pretty(e.type)}</li>)}</ul>
+    {!['closed', 'cancelled', 'rejected'].includes(x.status) && <form onSubmit={async e => { e.preventDefault(); if (await a.run(() => api(`/maintenance/${id}/comments`, { body: { body: msg } }))) { setMsg(''); r.reload() } }}><Area label="Add a message" value={msg} set={setMsg} required /><button className="btn">Send</button></form>}
+    <Err e={a.err} /><DocsPanel entityType="maintenance_request" entityId={id} role={me.role} /></>}</Modal>
+}
+export function TenantMessages() {
+  const l = useLoad<any[]>(() => api('/portal/messages')); const [body, setBody] = useState(''); const a = useAct()
+  return <><h1>Messages</h1><div className="card thread">{(l.data ?? []).length === 0 && <p className="mute">No messages yet. Write to your landlord below.</p>}{(l.data ?? []).map(m => <div key={m.id} className={'m' + (m.from_tenant ? ' me' : '')}><small className="mute">{m.from_tenant ? 'You' : 'Landlord'} · {when(m.created_at)}</small><div>{m.body}</div></div>)}</div>
+    <form onSubmit={async e => { e.preventDefault(); if (await a.run(() => api('/portal/messages', { body: { body } }))) { setBody(''); l.reload() } }}><Area label="Message" value={body} set={setBody} required /><Err e={a.err} /><button className="btn" disabled={a.busy}>Send</button></form></>
+}
+export function TenantNotices() {
+  const n = useLoad<any[]>(() => api('/portal/notices')); const d = useLoad<any[]>(() => api('/portal/dsr')); const p = useLoad<any>(() => api('/portal/tenant')); const [f, setF] = useState({ kind: 'access', detail: '' }); const a = useAct()
+  return <><h1>Notices</h1><Table rows={n.data ?? []} empty="No notices." cols={[{ h: 'Date', r: r => day(r.created_at) }, { h: 'Notice', r: r => <><b>{r.title}</b><br />{r.body}{r.effective_on && <><br /><small>Effective {day(r.effective_on)}</small></>}</> }]} />
+    <div className="card"><h2>Your information</h2>{p.data?.privacy_notice && <details><summary>How we use your information</summary><p style={{ whiteSpace: 'pre-wrap' }}>{p.data.privacy_notice}</p></details>}<p className="hint">You can ask to see the information we hold about you, to correct it, or to have it erased (Data Protection Act, 2019). Records of rent paid must be kept, but without your name.</p>
+      <form onSubmit={async e => { e.preventDefault(); if (await a.run(() => api('/portal/dsr', { body: f }), 'Request sent')) { setF({ kind: 'access', detail: '' }); d.reload() } }}><Select label="I want to" value={f.kind} set={v => setF({ ...f, kind: v })} options={[{ v: 'access', l: 'See my information' }, { v: 'correction', l: 'Correct my information' }, { v: 'erasure', l: 'Erase my information' }]} /><Area label="Details" value={f.detail} set={v => setF({ ...f, detail: v })} /><Err e={a.err} /><Ok m={a.msg} /><button className="btn">Send request</button></form>
+      <Table rows={d.data ?? []} empty="" cols={[{ h: 'Sent', r: r => day(r.created_at) }, { h: 'Request', r: r => r.kind }, { h: 'Status', r: r => <Status s={r.status} /> }, { h: 'Reply', r: r => r.response ?? '' }]} /></div></>
+}
+void Check; void Stat
